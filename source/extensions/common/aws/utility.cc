@@ -7,6 +7,7 @@
 #include "source/common/http/utility.h"
 #include "source/extensions/common/aws/signer_base_impl.h"
 
+#include "absl/strings/ascii.h"
 #include "openssl/crypto.h"
 
 namespace Envoy {
@@ -212,7 +213,7 @@ std::string Utility::normalizePath(absl::string_view original_path) {
 }
 
 bool isReservedChar(const char c) {
-  return std::isalnum(c) || RESERVED_CHARS.find(c) != std::string::npos;
+  return absl::ascii_isalnum(c) || RESERVED_CHARS.find(c) != std::string::npos;
 }
 
 void Utility::encodeCharacter(unsigned char c, std::string& result) {
