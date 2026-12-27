@@ -212,9 +212,10 @@ TEST_F(ExtractorTest, TestDefaultParamLocation) {
 }
 
 // Removing the token leaves the rest of the query string untouched: original order, original
-// percent-encoding, and valueless parameters stay valueless. With the runtime guard off, the old
-// code decodes the query, sorts it by name and writes it back without encoding it again, which
-// changes the meaning of percent-encoded values.
+// percent-encoding, and valueless parameters stay valueless. With the runtime guard off, the
+// legacy path decodes the query, sorts it by name and writes it back percent-encoded, so
+// percent-encoded values keep their meaning; parameter order can still change, valueless
+// parameters still gain "=" and empty segments still serialize as "=".
 TEST_F(ExtractorTest, TestRemoveParamTokenKeepsOtherParams) {
   struct TestCase {
     std::string path;
@@ -225,11 +226,11 @@ TEST_F(ExtractorTest, TestRemoveParamTokenKeepsOtherParams) {
       {"/p?z=1&access_token=T&a=2", "/p?z=1&a=2", "/p?a=2&z=1"},
       {"/p?b=1&a=x&b=2&access_token=T", "/p?b=1&a=x&b=2", "/p?a=x&b=1&b=2"},
       {"/p?flag&access_token=T", "/p?flag", "/p?flag="},
-      {"/p?q=a%26b%3Dc&access_token=T", "/p?q=a%26b%3Dc", "/p?q=a&b=c"},
-      {"/p?next=%2Fhome%23top&access_token=T", "/p?next=%2Fhome%23top", "/p?next=/home#top"},
-      {"/p?sum=1%2B1&access_token=T", "/p?sum=1%2B1", "/p?sum=1+1"},
-      {"/p?name=John%20Doe&access_token=T", "/p?name=John%20Doe", "/p?name=John Doe"},
-      {"/p?v=%2525&access_token=T", "/p?v=%2525", "/p?v=%25"},
+      {"/p?q=a%26b%3Dc&access_token=T", "/p?q=a%26b%3Dc", "/p?q=a%26b%3Dc"},
+      {"/p?next=%2Fhome%23top&access_token=T", "/p?next=%2Fhome%23top", "/p?next=%2Fhome%23top"},
+      {"/p?sum=1%2B1&access_token=T", "/p?sum=1%2B1", "/p?sum=1%2B1"},
+      {"/p?name=John%20Doe&access_token=T", "/p?name=John%20Doe", "/p?name=John%20Doe"},
+      {"/p?v=%2525&access_token=T", "/p?v=%2525", "/p?v=%2525"},
       {"/p?&a=1&access_token=T", "/p?&a=1", "/p?=&a=1"},
   };
 
