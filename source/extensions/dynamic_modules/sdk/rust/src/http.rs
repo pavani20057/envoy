@@ -2883,6 +2883,8 @@ pub trait EnvoyChildSpan {
   /// Finish and release this span.
   ///
   /// After calling this method, the span is no longer valid and should not be used.
+  /// Every method of a finished span is a no-op, so a module bug cannot call into the deleted
+  /// Envoy span.
   /// Note: This takes `&mut self` instead of `self` to maintain object-safety.
   /// The implementation should ensure the span is not used after this call.
   fn finish(&mut self);
@@ -2897,6 +2899,11 @@ struct EnvoyChildSpanImpl {
 
 impl EnvoyChildSpan for EnvoyChildSpanImpl {
   fn set_tag(&self, key: &str, value: &str) {
+    // Envoy deleted the underlying span in child_span_finish; calling into it again would be
+    // use-after-free. Every call on a finished span is a no-op.
+    if self.finished {
+      return;
+    }
     unsafe {
       abi::envoy_dynamic_module_callback_http_span_set_tag(
         self.raw_ptr as abi::envoy_dynamic_module_type_span_envoy_ptr,
@@ -2907,6 +2914,9 @@ impl EnvoyChildSpan for EnvoyChildSpanImpl {
   }
 
   fn set_tags(&self, tags: &[(&str, &str)]) {
+    if self.finished {
+      return;
+    }
     type TagPair<'a> = (&'a str, &'a str);
 
     debug_assert!({
@@ -2933,6 +2943,9 @@ impl EnvoyChildSpan for EnvoyChildSpanImpl {
   }
 
   fn set_operation(&self, operation: &str) {
+    if self.finished {
+      return;
+    }
     unsafe {
       abi::envoy_dynamic_module_callback_http_span_set_operation(
         self.raw_ptr as abi::envoy_dynamic_module_type_span_envoy_ptr,
@@ -2942,6 +2955,9 @@ impl EnvoyChildSpan for EnvoyChildSpanImpl {
   }
 
   fn log(&self, event: &str) {
+    if self.finished {
+      return;
+    }
     unsafe {
       abi::envoy_dynamic_module_callback_http_span_log(
         self.filter_ptr,
@@ -2952,6 +2968,9 @@ impl EnvoyChildSpan for EnvoyChildSpanImpl {
   }
 
   fn set_sampled(&self, sampled: bool) {
+    if self.finished {
+      return;
+    }
     unsafe {
       abi::envoy_dynamic_module_callback_http_span_set_sampled(
         self.raw_ptr as abi::envoy_dynamic_module_type_span_envoy_ptr,
@@ -2961,6 +2980,9 @@ impl EnvoyChildSpan for EnvoyChildSpanImpl {
   }
 
   fn set_baggage(&self, key: &str, value: &str) {
+    if self.finished {
+      return;
+    }
     unsafe {
       abi::envoy_dynamic_module_callback_http_span_set_baggage(
         self.raw_ptr as abi::envoy_dynamic_module_type_span_envoy_ptr,
@@ -2971,6 +2993,9 @@ impl EnvoyChildSpan for EnvoyChildSpanImpl {
   }
 
   fn spawn_child(&self, operation_name: &str) -> Option<Box<dyn EnvoyChildSpan>> {
+    if self.finished {
+      return None;
+    }
     let raw_ptr = unsafe {
       abi::envoy_dynamic_module_callback_http_span_spawn_child(
         self.filter_ptr,
