@@ -3464,9 +3464,10 @@ impl EnvoyHttpFilter for EnvoyHttpFilterImpl {
         str_to_module_buffer(namespace),
       )
     };
-    if count == 0 {
-      return None;
-    }
+    // A zero count can mean either that the namespace does not exist or that it exists but has
+    // no keys. The fill callback below fails only for a missing namespace, so ask it rather than
+    // reporting an empty namespace as not found. With zero keys Envoy writes nothing into the
+    // (zero-capacity) storage, so the pointer is never dereferenced.
     let mut buffers: Vec<EnvoyBuffer> = Vec::with_capacity(count);
     let success = unsafe {
       abi::envoy_dynamic_module_callback_http_get_metadata_keys(
