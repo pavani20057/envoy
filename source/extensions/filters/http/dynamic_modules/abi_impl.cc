@@ -67,6 +67,15 @@ void bodyBufferToModule(const Buffer::Instance& buffer,
   }
 }
 
+// Converts a module owned buffer to a string view, tolerating the null buffer that a module passes
+// to mean "absent" rather than constructing a string view from a null pointer.
+absl::string_view moduleBufferToStringView(envoy_dynamic_module_type_module_buffer buffer) {
+  if (buffer.ptr == nullptr || buffer.length == 0) {
+    return {};
+  }
+  return absl::string_view(buffer.ptr, buffer.length);
+}
+
 // The pool keeps every label value it encodes until the pool is destroyed, and the scope copies the
 // names it keeps, so callers pass a pool that lives only for the one record.
 static Stats::StatNameTagVector buildTagsForModuleMetric(
@@ -77,7 +86,7 @@ static Stats::StatNameTagVector buildTagsForModuleMetric(
   Stats::StatNameTagVector tags;
   tags.reserve(label_values_length);
   for (size_t i = 0; i < label_values_length; i++) {
-    absl::string_view label_value_view(label_values[i].ptr, label_values[i].length);
+    auto label_value_view = moduleBufferToStringView(label_values[i]);
     auto label_value = stat_name_pool.add(label_value_view);
     tags.push_back(Stats::StatNameTag(label_names[i], label_value));
   }
@@ -130,14 +139,6 @@ bool emptySslAttributeIsAbsent() {
       "envoy.reloadable_features.dynamic_modules_http_empty_ssl_attribute_absent");
 }
 
-// Converts a module owned buffer to a string view, tolerating the null buffer that a module passes
-// to mean "absent" rather than constructing a string view from a null pointer.
-absl::string_view moduleBufferToStringView(envoy_dynamic_module_type_module_buffer buffer) {
-  if (buffer.ptr == nullptr || buffer.length == 0) {
-    return {};
-  }
-  return absl::string_view(buffer.ptr, buffer.length);
-}
 
 // Hands a subscribed secret's current value to the module, or reports that the ID is unknown.
 bool secretToModuleBuffer(const std::string* secret,
@@ -179,7 +180,7 @@ bool getHeaderValueImpl(HeadersMapOptConstRef map, envoy_dynamic_module_type_mod
     }
     return false;
   }
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
 
   // TODO: we might want to avoid copying the key here by trusting the key is already lower case.
   const auto values = map->get(Envoy::Http::LowerCaseString(key_view));
@@ -202,7 +203,7 @@ bool getHeaderValuesImpl(HeadersMapOptConstRef map, envoy_dynamic_module_type_mo
   if (!map.has_value()) {
     return false;
   }
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
   const auto values = map->get(Envoy::Http::LowerCaseString(key_view));
   for (size_t i = 0; i < values.size(); i++) {
     const auto value = values[i]->value().getStringView();
@@ -219,8 +220,8 @@ bool addHeaderValueImpl(HeadersMapOptRef map, envoy_dynamic_module_type_module_b
   if (value.ptr == nullptr || value.length == 0) {
     return false;
   }
-  absl::string_view key_view(key.ptr, key.length);
-  absl::string_view value_view(value.ptr, value.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
+  const absl::string_view value_view = moduleBufferToStringView(value);
   map->addCopy(Envoy::Http::LowerCaseString(key_view), value_view);
   return true;
 }
@@ -230,12 +231,12 @@ bool setHeaderValueImpl(HeadersMapOptRef map, envoy_dynamic_module_type_module_b
   if (!map.has_value()) {
     return false;
   }
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
   if (value.ptr == nullptr || value.length == 0) {
     map->remove(Envoy::Http::LowerCaseString(key_view));
     return true;
   }
-  absl::string_view value_view(value.ptr, value.length);
+  const absl::string_view value_view = moduleBufferToStringView(value);
   // TODO: we might want to avoid copying the key here by trusting the key is already lower case.
   map->setCopy(Envoy::Http::LowerCaseString(key_view), value_view);
   return true;
@@ -334,7 +335,7 @@ bool getSslInfo(
  */
 const Protobuf::Struct* getMetadataNamespaceImpl(const envoy::config::core::v3::Metadata& metadata,
                                                  envoy_dynamic_module_type_module_buffer ns) {
-  absl::string_view namespace_view{ns.ptr, ns.length};
+  const absl::string_view namespace_view = moduleBufferToStringView(ns);
   auto metadata_namespace = metadata.filter_metadata().find(namespace_view);
   if (metadata_namespace == metadata.filter_metadata().end()) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), debug,
@@ -453,7 +454,7 @@ getDynamicMetadataNamespace(envoy_dynamic_module_type_http_filter_envoy_ptr filt
     return nullptr;
   }
   auto metadata = stream_info->dynamicMetadata().mutable_filter_metadata();
-  absl::string_view namespace_view{ns.ptr, ns.length};
+  const absl::string_view namespace_view = moduleBufferToStringView(ns);
   auto metadata_namespace = metadata->find(namespace_view);
   if (metadata_namespace == metadata->end()) {
     metadata_namespace = metadata->emplace(namespace_view, Protobuf::Struct{}).first;
@@ -481,7 +482,7 @@ getMetadataValue(envoy_dynamic_module_type_http_filter_envoy_ptr filter_envoy_pt
   if (!metadata_namespace) {
     return nullptr;
   }
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
   auto key_metadata = metadata_namespace->fields().find(key_view);
   if (key_metadata == metadata_namespace->fields().end()) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), debug,
@@ -514,7 +515,7 @@ getMetadataValueByPath(envoy_dynamic_module_type_http_filter_envoy_ptr filter_en
     const auto& component = path[i];
     switch (component.kind) {
     case envoy_dynamic_module_type_metadata_path_component_kind_Key: {
-      const absl::string_view key(component.key.ptr, component.key.length);
+      const absl::string_view key = moduleBufferToStringView(component.key);
       if (!value->has_struct_value()) {
         ENVOY_LOG_TO_LOGGER(logger, debug, "metadata path component {} needs a struct for key '{}'",
                             i, key);
@@ -577,7 +578,7 @@ getMetadataListValue(envoy_dynamic_module_type_http_filter_envoy_ptr filter_envo
   if (!metadata_value->has_list_value()) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), debug,
                         fmt::format("metadata value for key {} is not a list",
-                                    absl::string_view(key.ptr, key.length)));
+                                    moduleBufferToStringView(key)));
     return nullptr;
   }
   return &metadata_value->list_value();
@@ -603,10 +604,10 @@ getMutableDynamicMetadataValue(envoy_dynamic_module_type_http_filter_envoy_ptr f
   if (!metadata_namespace) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), debug,
                         fmt::format("metadata namespace {} is not available",
-                                    absl::string_view(ns.ptr, ns.length)));
+                                    moduleBufferToStringView(ns)));
     return nullptr;
   }
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
   return &(*metadata_namespace->mutable_fields())[key_view];
 }
 
@@ -640,7 +641,7 @@ getMutableDynamicMetadataListValue(envoy_dynamic_module_type_http_filter_envoy_p
   // existing non-list values.
   ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), debug,
                       fmt::format("metadata value for key {} is not a list",
-                                  absl::string_view(key.ptr, key.length)));
+                                  moduleBufferToStringView(key)));
   return nullptr;
 }
 
@@ -1208,8 +1209,11 @@ void envoy_dynamic_module_callback_http_send_response(
       }
     };
   }
-  absl::string_view body_view{body.ptr, body.length};
-  absl::string_view details_view{details.ptr, details.length};
+  // The SDKs pass (nullptr, 0) to mean "absent" (the Rust SDK does this for Option::None);
+  // building the views through the null-tolerant helper keeps that off the undefined behaviour
+  // of std::string_view, which hardened builds turn into an abort.
+  absl::string_view body_view = moduleBufferToStringView(body);
+  absl::string_view details_view = moduleBufferToStringView(details);
   if (details_view.empty()) {
     details_view = "dynamic_module";
   }
@@ -1235,9 +1239,10 @@ void envoy_dynamic_module_callback_http_send_response_headers(
   std::unique_ptr<ResponseHeaderMapImpl> headers = ResponseHeaderMapImpl::create();
   for (size_t i = 0; i < headers_vector_size; i++) {
     const auto& header = &headers_vector[i];
-    const absl::string_view key(static_cast<const char*>(header->key_ptr), header->key_length);
-    const absl::string_view value(static_cast<const char*>(header->value_ptr),
-                                  header->value_length);
+    const absl::string_view key =
+        moduleBufferToStringView({header->key_ptr, header->key_length});
+    const absl::string_view value =
+        moduleBufferToStringView({header->value_ptr, header->value_length});
     headers->addCopy(Http::LowerCaseString(key), value);
   }
 
@@ -1252,7 +1257,7 @@ void envoy_dynamic_module_callback_http_send_response_data(
     return;
   }
 
-  Buffer::OwnedImpl buffer(absl::string_view{data.ptr, data.length});
+  Buffer::OwnedImpl buffer(moduleBufferToStringView(data));
   filter->sendResponseData(buffer, end_stream);
 }
 
@@ -1267,9 +1272,10 @@ void envoy_dynamic_module_callback_http_send_response_trailers(
   std::unique_ptr<ResponseTrailerMapImpl> trailers = ResponseTrailerMapImpl::create();
   for (size_t i = 0; i < trailers_vector_size; i++) {
     const auto& trailer = &trailers_vector[i];
-    const absl::string_view key(static_cast<const char*>(trailer->key_ptr), trailer->key_length);
-    const absl::string_view value(static_cast<const char*>(trailer->value_ptr),
-                                  trailer->value_length);
+    const absl::string_view key =
+        moduleBufferToStringView({trailer->key_ptr, trailer->key_length});
+    const absl::string_view value =
+        moduleBufferToStringView({trailer->value_ptr, trailer->value_length});
     trailers->addCopy(Http::LowerCaseString(key), value);
   }
 
@@ -1316,7 +1322,7 @@ bool envoy_dynamic_module_callback_http_append_body(
     envoy_dynamic_module_type_http_body_type body_type,
     envoy_dynamic_module_type_module_buffer data) {
   auto filter = static_cast<DynamicModuleHttpFilter*>(filter_envoy_ptr);
-  absl::string_view data_view{data.ptr, data.length};
+  const absl::string_view data_view = moduleBufferToStringView(data);
 
   switch (body_type) {
   case envoy_dynamic_module_type_http_body_type_ReceivedRequestBody: {
@@ -1465,8 +1471,8 @@ void envoy_dynamic_module_callback_http_set_dynamic_metadata_number(
     // TODO(wbpcode): this should never happen and we should simplify this.
     return;
   }
-  ContextAccessor::setDynamicMetadataNumber(*stream_info, absl::string_view(ns.ptr, ns.length),
-                                            absl::string_view(key.ptr, key.length), value);
+  ContextAccessor::setDynamicMetadataNumber(*stream_info, moduleBufferToStringView(ns),
+                                            moduleBufferToStringView(key), value);
 }
 
 bool envoy_dynamic_module_callback_http_get_metadata_number(
@@ -1481,7 +1487,7 @@ bool envoy_dynamic_module_callback_http_get_metadata_number(
   if (!key_metadata->has_number_value()) {
     ENVOY_LOG_TO_LOGGER(
         Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), error,
-        fmt::format("key {} is not a number", absl::string_view(key.ptr, key.length)));
+        fmt::format("key {} is not a number", moduleBufferToStringView(key)));
     return false;
   }
   *result = key_metadata->number_value();
@@ -1499,9 +1505,9 @@ void envoy_dynamic_module_callback_http_set_dynamic_metadata_string(
     // TODO(wbpcode): this should never happen and we should simplify this.
     return;
   }
-  ContextAccessor::setDynamicMetadataString(*stream_info, absl::string_view(ns.ptr, ns.length),
-                                            absl::string_view(key.ptr, key.length),
-                                            absl::string_view(value.ptr, value.length));
+  ContextAccessor::setDynamicMetadataString(*stream_info, moduleBufferToStringView(ns),
+                                            moduleBufferToStringView(key),
+                                            moduleBufferToStringView(value));
 }
 
 void envoy_dynamic_module_callback_http_set_dynamic_metadata_string_batch(
@@ -1521,8 +1527,10 @@ void envoy_dynamic_module_callback_http_set_dynamic_metadata_string_batch(
   auto* fields = metadata_namespace->mutable_fields();
   for (size_t i = 0; i < entries_size; i++) {
     const auto& entry = entries[i];
-    absl::string_view key_view(entry.key_ptr, entry.key_length);
-    absl::string_view value_view(entry.value_ptr, entry.value_length);
+    const absl::string_view key_view =
+        moduleBufferToStringView({entry.key_ptr, entry.key_length});
+    const absl::string_view value_view =
+        moduleBufferToStringView({entry.value_ptr, entry.value_length});
     (*fields)[key_view].set_string_value(value_view);
   }
 }
@@ -1531,9 +1539,10 @@ void envoy_dynamic_module_callback_http_set_dynamic_metadata_struct(
     envoy_dynamic_module_type_http_filter_envoy_ptr filter_envoy_ptr,
     envoy_dynamic_module_type_module_buffer ns,
     envoy_dynamic_module_type_module_buffer serialized_struct) {
+  const absl::string_view serialized_struct_view = moduleBufferToStringView(serialized_struct);
   Protobuf::Struct metadata_value;
-  if (!metadata_value.ParseFromArray(serialized_struct.ptr,
-                                     static_cast<int>(serialized_struct.length))) {
+  if (!metadata_value.ParseFromArray(serialized_struct_view.data(),
+                                     static_cast<int>(serialized_struct_view.size()))) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), error,
                         "envoy_dynamic_module_callback_http_set_dynamic_metadata_struct: failed to "
                         "parse serialized google.protobuf.Struct");
@@ -1551,8 +1560,10 @@ void envoy_dynamic_module_callback_http_set_dynamic_typed_metadata(
     envoy_dynamic_module_type_http_filter_envoy_ptr filter_envoy_ptr,
     envoy_dynamic_module_type_module_buffer ns,
     envoy_dynamic_module_type_module_buffer serialized_any) {
+  const absl::string_view serialized_any_view = moduleBufferToStringView(serialized_any);
   Protobuf::Any typed_value;
-  if (!typed_value.ParseFromArray(serialized_any.ptr, static_cast<int>(serialized_any.length))) {
+  if (!typed_value.ParseFromArray(serialized_any_view.data(),
+                                  static_cast<int>(serialized_any_view.size()))) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), error,
                         "envoy_dynamic_module_callback_http_set_dynamic_typed_metadata: failed to "
                         "parse serialized google.protobuf.Any");
@@ -1565,7 +1576,7 @@ void envoy_dynamic_module_callback_http_set_dynamic_typed_metadata(
     return;
   }
   auto& typed_metadata = *stream_info->dynamicMetadata().mutable_typed_filter_metadata();
-  typed_metadata[std::string(ns.ptr, ns.length)].MergeFrom(typed_value);
+  typed_metadata[std::string(moduleBufferToStringView(ns))].MergeFrom(typed_value);
 }
 
 bool envoy_dynamic_module_callback_http_get_typed_metadata(
@@ -1577,7 +1588,7 @@ bool envoy_dynamic_module_callback_http_get_typed_metadata(
   if (metadata == nullptr) {
     return false;
   }
-  const auto it = metadata->typed_filter_metadata().find(absl::string_view(ns.ptr, ns.length));
+  const auto it = metadata->typed_filter_metadata().find(moduleBufferToStringView(ns));
   if (it == metadata->typed_filter_metadata().end()) {
     return false;
   }
@@ -1598,7 +1609,7 @@ bool envoy_dynamic_module_callback_http_get_metadata_string(
   if (!key_metadata->has_string_value()) {
     ENVOY_LOG_TO_LOGGER(
         Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), error,
-        fmt::format("key {} is not a string", absl::string_view(key.ptr, key.length)));
+        fmt::format("key {} is not a string", moduleBufferToStringView(key)));
     return false;
   }
   const std::string& value = key_metadata->string_value();
@@ -1631,7 +1642,7 @@ bool envoy_dynamic_module_callback_http_get_metadata_bool(
   if (!key_metadata->has_bool_value()) {
     ENVOY_LOG_TO_LOGGER(
         Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), error,
-        fmt::format("key {} is not a bool", absl::string_view(key.ptr, key.length)));
+        fmt::format("key {} is not a bool", moduleBufferToStringView(key)));
     return false;
   }
   *result = key_metadata->bool_value();
@@ -1712,7 +1723,7 @@ bool envoy_dynamic_module_callback_http_add_dynamic_metadata_list_string(
   if (!list_value) {
     return false;
   }
-  list_value->add_values()->set_string_value(absl::string_view{value.ptr, value.length});
+  list_value->add_values()->set_string_value(moduleBufferToStringView(value));
   return true;
 }
 
@@ -1753,14 +1764,14 @@ bool envoy_dynamic_module_callback_http_get_metadata_list_number(
   if (index >= static_cast<size_t>(list_value->values_size())) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), info,
                         fmt::format("index {} out of range for list key {}", index,
-                                    absl::string_view(key.ptr, key.length)));
+                                    moduleBufferToStringView(key)));
     return false;
   }
   const auto& item = list_value->values(index);
   if (!item.has_number_value()) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), info,
                         fmt::format("element at index {} in key {} is not a number", index,
-                                    absl::string_view(key.ptr, key.length)));
+                                    moduleBufferToStringView(key)));
     return false;
   }
   *result = item.number_value();
@@ -1779,14 +1790,14 @@ bool envoy_dynamic_module_callback_http_get_metadata_list_string(
   if (index >= static_cast<size_t>(list_value->values_size())) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), info,
                         fmt::format("index {} out of range for list key {}", index,
-                                    absl::string_view(key.ptr, key.length)));
+                                    moduleBufferToStringView(key)));
     return false;
   }
   const auto& item = list_value->values(index);
   if (!item.has_string_value()) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), info,
                         fmt::format("element at index {} in key {} is not a string", index,
-                                    absl::string_view(key.ptr, key.length)));
+                                    moduleBufferToStringView(key)));
     return false;
   }
   const std::string& str = item.string_value();
@@ -1806,14 +1817,14 @@ bool envoy_dynamic_module_callback_http_get_metadata_list_bool(
   if (index >= static_cast<size_t>(list_value->values_size())) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), info,
                         fmt::format("index {} out of range for list key {}", index,
-                                    absl::string_view(key.ptr, key.length)));
+                                    moduleBufferToStringView(key)));
     return false;
   }
   const auto& item = list_value->values(index);
   if (!item.has_bool_value()) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), info,
                         fmt::format("element at index {} in key {} is not a bool", index,
-                                    absl::string_view(key.ptr, key.length)));
+                                    moduleBufferToStringView(key)));
     return false;
   }
   *result = item.bool_value();
@@ -1891,8 +1902,8 @@ bool envoy_dynamic_module_callback_http_set_filter_state_bytes(
                         "stream info is not available");
     return false;
   }
-  return ContextAccessor::setFilterStateBytes(*stream_info, absl::string_view(key.ptr, key.length),
-                                              absl::string_view(value.ptr, value.length));
+  return ContextAccessor::setFilterStateBytes(*stream_info, moduleBufferToStringView(key),
+                                              moduleBufferToStringView(value));
 }
 
 bool envoy_dynamic_module_callback_http_set_filter_state_value(
@@ -1907,8 +1918,8 @@ bool envoy_dynamic_module_callback_http_set_filter_state_value(
                         "stream info is not available");
     return false;
   }
-  return ContextAccessor::setFilterStateBytes(*stream_info, absl::string_view(key.ptr, key.length),
-                                              absl::string_view(value.ptr, value.length),
+  return ContextAccessor::setFilterStateBytes(*stream_info, moduleBufferToStringView(key),
+                                              moduleBufferToStringView(value),
                                               toFilterStateLifeSpan(life_span),
                                               toFilterStateStreamSharing(stream_sharing));
 }
@@ -1923,7 +1934,7 @@ bool envoy_dynamic_module_callback_http_get_filter_state_bytes(
                         "stream info is not available");
     return false;
   }
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
   auto filter_state = stream_info->filterState()->getDataReadOnly<Router::StringAccessor>(key_view);
   if (!filter_state) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), debug,
@@ -1946,8 +1957,8 @@ bool envoy_dynamic_module_callback_http_set_filter_state_typed(
     return false;
   }
 
-  return ContextAccessor::setFilterStateTyped(*stream_info, absl::string_view(key.ptr, key.length),
-                                              absl::string_view(value.ptr, value.length));
+  return ContextAccessor::setFilterStateTyped(*stream_info, moduleBufferToStringView(key),
+                                              moduleBufferToStringView(value));
 }
 
 bool envoy_dynamic_module_callback_http_get_filter_state_typed(
@@ -1961,7 +1972,7 @@ bool envoy_dynamic_module_callback_http_get_filter_state_typed(
     return false;
   }
 
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
   const auto* object = stream_info->filterState()->getDataReadOnlyGeneric(key_view);
   if (object == nullptr) {
     ENVOY_LOG_TO_LOGGER(Envoy::Logger::Registry::getLog(Envoy::Logger::Id::dynamic_modules), debug,
@@ -2033,7 +2044,7 @@ bool envoy_dynamic_module_callback_http_has_filter_state(
                         "stream info is not available");
     return false;
   }
-  return stream_info->filterState()->hasDataWithName(absl::string_view(key.ptr, key.length));
+  return stream_info->filterState()->hasDataWithName(moduleBufferToStringView(key));
 }
 
 bool envoy_dynamic_module_callback_http_set_filter_state_object(
@@ -2063,7 +2074,7 @@ bool envoy_dynamic_module_callback_http_set_filter_state_object(
     free_object();
     return false;
   }
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
   const auto filter_state_life_span = toFilterStateLifeSpan(life_span);
   if (!ContextAccessor::canSetFilterState(filter_state, key_view, filter_state_life_span)) {
     free_object();
@@ -2093,7 +2104,7 @@ envoy_dynamic_module_callback_http_get_filter_state_object(
                         "filter state is not available");
     return nullptr;
   }
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
   auto* object = filter_state->getDataMutable<DynamicModuleFilterStateObject>(key_view);
   if (object == nullptr) {
     return nullptr;
@@ -2467,7 +2478,7 @@ void envoy_dynamic_module_callback_http_add_custom_flag(
   if (filter->decoder_callbacks_ == nullptr) {
     return;
   }
-  absl::string_view flag_name_view(flag.ptr, flag.length);
+  const absl::string_view flag_name_view = moduleBufferToStringView(flag);
   filter->decoder_callbacks_->streamInfo().addCustomFlag(flag_name_view);
 }
 
@@ -2657,9 +2668,10 @@ envoy_dynamic_module_callback_http_filter_http_callout(
   std::unique_ptr<RequestHeaderMapImpl> hdrs = Http::RequestHeaderMapImpl::create();
   for (size_t i = 0; i < headers_size; i++) {
     const auto& header = &headers[i];
-    const absl::string_view key(static_cast<const char*>(header->key_ptr), header->key_length);
-    const absl::string_view value(static_cast<const char*>(header->value_ptr),
-                                  header->value_length);
+    const absl::string_view key =
+        moduleBufferToStringView({header->key_ptr, header->key_length});
+    const absl::string_view value =
+        moduleBufferToStringView({header->value_ptr, header->value_length});
     hdrs->addCopy(Http::LowerCaseString(key), value);
   }
   Http::RequestMessagePtr message(new Http::RequestMessageImpl(std::move(hdrs)));
@@ -2667,8 +2679,8 @@ envoy_dynamic_module_callback_http_filter_http_callout(
       message->headers().Host() == nullptr) {
     return envoy_dynamic_module_type_http_callout_init_result_MissingRequiredHeaders;
   }
-  if (body.length > 0) {
-    message->body().add(absl::string_view(static_cast<const char*>(body.ptr), body.length));
+  if (body.ptr != nullptr && body.length > 0) {
+    message->body().add(absl::string_view(body.ptr, body.length));
     message->headers().setContentLength(body.length);
   }
   return filter->sendHttpCallout(callout_id, cluster_name_view, std::move(message),
@@ -2691,9 +2703,10 @@ envoy_dynamic_module_callback_http_filter_start_http_stream(
   std::unique_ptr<RequestHeaderMapImpl> hdrs = Http::RequestHeaderMapImpl::create();
   for (size_t i = 0; i < headers_size; i++) {
     const auto& header = &headers[i];
-    const absl::string_view key(static_cast<const char*>(header->key_ptr), header->key_length);
-    const absl::string_view value(static_cast<const char*>(header->value_ptr),
-                                  header->value_length);
+    const absl::string_view key =
+        moduleBufferToStringView({header->key_ptr, header->key_length});
+    const absl::string_view value =
+        moduleBufferToStringView({header->value_ptr, header->value_length});
     hdrs->addCopy(Http::LowerCaseString(key), value);
   }
   Http::RequestMessagePtr message(new Http::RequestMessageImpl(std::move(hdrs)));
@@ -2702,7 +2715,9 @@ envoy_dynamic_module_callback_http_filter_start_http_stream(
     return envoy_dynamic_module_type_http_callout_init_result_MissingRequiredHeaders;
   }
   if (body.length > 0) {
-    message->body().add(absl::string_view(body.ptr, body.length));
+    if (body.ptr != nullptr) {
+      message->body().add(absl::string_view(body.ptr, body.length));
+    }
   }
   return filter->startHttpStream(stream_id_out, cluster_name_view, std::move(message), end_stream,
                                  timeout_milliseconds);
@@ -2721,7 +2736,7 @@ bool envoy_dynamic_module_callback_http_stream_send_data(
 
   // Create a buffer and send the data.
   Buffer::OwnedImpl buffer;
-  if (data.length > 0) {
+  if (data.ptr != nullptr && data.length > 0) {
     buffer.add(absl::string_view(data.ptr, data.length));
   }
   return filter->sendStreamData(stream_id, buffer, end_stream);
@@ -2736,9 +2751,10 @@ bool envoy_dynamic_module_callback_http_stream_send_trailers(
   std::unique_ptr<RequestTrailerMapImpl> trailer_map = Http::RequestTrailerMapImpl::create();
   for (size_t i = 0; i < trailers_size; i++) {
     const auto& trailer = &trailers[i];
-    const absl::string_view key(static_cast<const char*>(trailer->key_ptr), trailer->key_length);
-    const absl::string_view value(static_cast<const char*>(trailer->value_ptr),
-                                  trailer->value_length);
+    const absl::string_view key =
+        moduleBufferToStringView({trailer->key_ptr, trailer->key_length});
+    const absl::string_view value =
+        moduleBufferToStringView({trailer->value_ptr, trailer->value_length});
     trailer_map->addCopy(Http::LowerCaseString(key), value);
   }
 
@@ -2798,9 +2814,10 @@ envoy_dynamic_module_callback_http_filter_config_http_callout(
   std::unique_ptr<RequestHeaderMapImpl> hdrs = Http::RequestHeaderMapImpl::create();
   for (size_t i = 0; i < headers_size; i++) {
     const auto& header = &headers[i];
-    const absl::string_view key(static_cast<const char*>(header->key_ptr), header->key_length);
-    const absl::string_view value(static_cast<const char*>(header->value_ptr),
-                                  header->value_length);
+    const absl::string_view key =
+        moduleBufferToStringView({header->key_ptr, header->key_length});
+    const absl::string_view value =
+        moduleBufferToStringView({header->value_ptr, header->value_length});
     hdrs->addCopy(Http::LowerCaseString(key), value);
   }
   Http::RequestMessagePtr message(new Http::RequestMessageImpl(std::move(hdrs)));
@@ -2808,8 +2825,8 @@ envoy_dynamic_module_callback_http_filter_config_http_callout(
       message->headers().Host() == nullptr) {
     return envoy_dynamic_module_type_http_callout_init_result_MissingRequiredHeaders;
   }
-  if (body.length > 0) {
-    message->body().add(absl::string_view(static_cast<const char*>(body.ptr), body.length));
+  if (body.ptr != nullptr && body.length > 0) {
+    message->body().add(absl::string_view(body.ptr, body.length));
     message->headers().setContentLength(body.length);
   }
   return filter_config->sendHttpCallout(callout_id_out, cluster_name_view, std::move(message),
@@ -2829,9 +2846,10 @@ envoy_dynamic_module_callback_http_filter_config_start_http_stream(
   std::unique_ptr<RequestHeaderMapImpl> hdrs = Http::RequestHeaderMapImpl::create();
   for (size_t i = 0; i < headers_size; i++) {
     const auto& header = &headers[i];
-    const absl::string_view key(static_cast<const char*>(header->key_ptr), header->key_length);
-    const absl::string_view value(static_cast<const char*>(header->value_ptr),
-                                  header->value_length);
+    const absl::string_view key =
+        moduleBufferToStringView({header->key_ptr, header->key_length});
+    const absl::string_view value =
+        moduleBufferToStringView({header->value_ptr, header->value_length});
     hdrs->addCopy(Http::LowerCaseString(key), value);
   }
   Http::RequestMessagePtr message(new Http::RequestMessageImpl(std::move(hdrs)));
@@ -2840,7 +2858,9 @@ envoy_dynamic_module_callback_http_filter_config_start_http_stream(
     return envoy_dynamic_module_type_http_callout_init_result_MissingRequiredHeaders;
   }
   if (body.length > 0) {
-    message->body().add(absl::string_view(body.ptr, body.length));
+    if (body.ptr != nullptr) {
+      message->body().add(absl::string_view(body.ptr, body.length));
+    }
   }
   return filter_config->startHttpStream(stream_id_out, cluster_name_view, std::move(message),
                                         end_stream, timeout_milliseconds);
@@ -2859,7 +2879,7 @@ bool envoy_dynamic_module_callback_http_filter_config_stream_send_data(
   auto filter_config = static_cast<DynamicModuleHttpFilterConfig*>(filter_config_envoy_ptr);
 
   Buffer::OwnedImpl buffer;
-  if (data.length > 0) {
+  if (data.ptr != nullptr && data.length > 0) {
     buffer.add(absl::string_view(data.ptr, data.length));
   }
   return filter_config->sendStreamData(stream_id, buffer, end_stream);
@@ -2874,9 +2894,10 @@ bool envoy_dynamic_module_callback_http_filter_config_stream_send_trailers(
   std::unique_ptr<RequestTrailerMapImpl> trailer_map = Http::RequestTrailerMapImpl::create();
   for (size_t i = 0; i < trailers_size; i++) {
     const auto& trailer = &trailers[i];
-    const absl::string_view key(static_cast<const char*>(trailer->key_ptr), trailer->key_length);
-    const absl::string_view value(static_cast<const char*>(trailer->value_ptr),
-                                  trailer->value_length);
+    const absl::string_view key =
+        moduleBufferToStringView({trailer->key_ptr, trailer->key_length});
+    const absl::string_view value =
+        moduleBufferToStringView({trailer->value_ptr, trailer->value_length});
     trailer_map->addCopy(Http::LowerCaseString(key), value);
   }
   return filter_config->sendStreamTrailers(stream_id, std::move(trailer_map));
@@ -2920,8 +2941,8 @@ void envoy_dynamic_module_callback_http_span_set_tag(
     return;
   }
   auto* span = static_cast<Tracing::Span*>(span_ptr);
-  absl::string_view key_view(key.ptr, key.length);
-  absl::string_view value_view(value.ptr, value.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
+  const absl::string_view value_view = moduleBufferToStringView(value);
   span->setTag(key_view, value_view);
 }
 
@@ -2934,8 +2955,8 @@ void envoy_dynamic_module_callback_http_span_set_tag_batch(
   auto* span = static_cast<Tracing::Span*>(span_ptr);
   span->reserveTags(tags_size);
   for (size_t i = 0; i < tags_size; i++) {
-    span->setTag(absl::string_view(tags[i].key_ptr, tags[i].key_length),
-                 absl::string_view(tags[i].value_ptr, tags[i].value_length));
+    span->setTag(moduleBufferToStringView({tags[i].key_ptr, tags[i].key_length}),
+                 moduleBufferToStringView({tags[i].value_ptr, tags[i].value_length}));
   }
 }
 
@@ -2946,7 +2967,7 @@ void envoy_dynamic_module_callback_http_span_set_operation(
     return;
   }
   auto* span = static_cast<Tracing::Span*>(span_ptr);
-  absl::string_view operation_view(operation.ptr, operation.length);
+  const absl::string_view operation_view = moduleBufferToStringView(operation);
   span->setOperation(operation_view);
 }
 
@@ -2959,7 +2980,7 @@ void envoy_dynamic_module_callback_http_span_log(
   }
   auto* filter = static_cast<DynamicModuleHttpFilter*>(filter_envoy_ptr);
   auto* span = static_cast<Tracing::Span*>(span_ptr);
-  absl::string_view event_view(event.ptr, event.length);
+  const absl::string_view event_view = moduleBufferToStringView(event);
   auto* cb = filter->callbacks();
   if (cb != nullptr) {
     span->log(cb->dispatcher().timeSource().systemTime(), std::string(event_view));
@@ -2995,7 +3016,7 @@ bool envoy_dynamic_module_callback_http_span_get_baggage(
     return false;
   }
   auto* span = static_cast<Tracing::Span*>(span_ptr);
-  absl::string_view key_view(key.ptr, key.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
   tls_trace_string_storage = span->getBaggage(key_view);
   if (tls_trace_string_storage.empty()) {
     result->ptr = nullptr;
@@ -3014,8 +3035,8 @@ void envoy_dynamic_module_callback_http_span_set_baggage(
     return;
   }
   auto* span = static_cast<Tracing::Span*>(span_ptr);
-  absl::string_view key_view(key.ptr, key.length);
-  absl::string_view value_view(value.ptr, value.length);
+  const absl::string_view key_view = moduleBufferToStringView(key);
+  const absl::string_view value_view = moduleBufferToStringView(value);
   span->setBaggage(key_view, value_view);
 }
 
@@ -3352,8 +3373,10 @@ bool envoy_dynamic_module_callback_http_filter_recreate_stream(
   if (headers != nullptr && headers_size > 0) {
     custom_headers = Http::ResponseHeaderMapImpl::create();
     for (size_t i = 0; i < headers_size; ++i) {
-      absl::string_view key(headers[i].key_ptr, headers[i].key_length);
-      absl::string_view value(headers[i].value_ptr, headers[i].value_length);
+      const absl::string_view key =
+          moduleBufferToStringView({headers[i].key_ptr, headers[i].key_length});
+      const absl::string_view value =
+          moduleBufferToStringView({headers[i].value_ptr, headers[i].value_length});
       custom_headers->addCopy(Http::LowerCaseString(key), value);
     }
     response_headers = custom_headers.get();
